@@ -1,0 +1,105 @@
+@import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, sans-serif;
+
+  --color-cream: #f5f3ec;
+  --color-paper: #ffffff;
+  --color-ink: #16201b;
+  --color-muted: #6b7570;
+  --color-line: #e7e4da;
+
+  --color-leaf: #1f5c43;
+  --color-leaf-dark: #143d2d;
+  --color-lime: #c8f25a;
+  --color-lime-soft: #eefbd0;
+
+  --color-protein: #e2603a;
+  --color-carbs: #eeac2e;
+  --color-fat: #4b7fbf;
+  --color-water: #36a3dc;
+  --color-burn: #f07a3a;
+}
+
+html,
+body {
+  background: var(--color-cream);
+  color: var(--color-ink);
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  font-feature-settings: "ss01", "tnum";
+}
+
+@utility card {
+  @apply rounded-3xl bg-paper border border-line;
+}
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-3 font-semibold transition active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none;
+}
+@utility btn-primary {
+  @apply btn bg-leaf text-white hover:bg-leaf-dark;
+}
+@utility btn-lime {
+  @apply btn bg-lime text-leaf-dark hover:brightness-95;
+}
+@utility btn-ghost {
+  @apply btn bg-cream text-ink hover:bg-line;
+}
+@utility input {
+  @apply w-full rounded-2xl border border-line bg-paper px-4 py-3 text-base outline-none transition focus:border-leaf focus:ring-2 focus:ring-leaf/15;
+}
+@utility label {
+  @apply mb-1.5 block text-sm font-semibold text-ink;
+}
+
+.chip {
+  @apply rounded-2xl border border-line bg-paper px-4 py-3 text-left transition;
+}
+.chip[data-on="true"] {
+  @apply border-leaf bg-lime-soft ring-2 ring-leaf/20;
+}
+
+.sheet-enter {
+  animation: sheet-up 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.fade-enter {
+  animation: fade 0.2s ease-out;
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.scan-line {
+  animation: scan 1.6s ease-in-out infinite alternate;
+}
+@keyframes scan {
+  from {
+    top: 6%;
+  }
+  to {
+    top: 90%;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
