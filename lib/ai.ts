@@ -20,7 +20,7 @@ export const hasKey = () => provider() !== null;
 
 const CLAUDE_MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
 // Modelos con plan gratuito, en orden de preferencia. Si uno no existe o se agotó la cuota, prueba el siguiente.
-const GEMINI_MODELS = (process.env.GEMINI_MODEL || "gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite")
+const GEMINI_MODELS = (process.env.GEMINI_MODEL || "gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.8-flash")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
@@ -155,42 +155,64 @@ async function askGemini<T>(o: AskOpts): Promise<T> {
   });
 
   let last: AIError | null = null;
-  for (const model of GEMINI_MODELS.slice(geminiStart).concat(GEMINI_MODELS.slice(0, geminiStart))) {
-    const res = await fetch(`${process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com"}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY! },
-      body,
-    });
-    if (res.ok) {
-      geminiStart = GEMINI_MODELS.indexOf(model);
-      const data = (await res.json()) as {
-        candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[];
-        promptFeedback?: { blockReason?: string };
-      };
-      if (data.promptFeedback?.blockReason) throw new AIError("La IA no pudo analizar esa imagen. Prueba con otra.", 422);
-      const text = (data.candidates?.[0]?.content?.parts ?? [])
-        .filter((p) => !p.thought)
-        .map((p) => p.text ?? "")
-        .join("");
-      if (!text.trim()) throw new AIError("La IA no devolvió respuesta. Intenta de nuevo.", 502);
-      return parseJSON<T>(text);
+  const order = GEMINI_MODELS.slice(geminiStart).concat(GEMINI_MODELS.slice(0, geminiStart));
+  for (const model of order) {
+    // Hasta 2 intentos por modelo si Google responde "saturado" (5xx)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let res: Response;
+      try {
+        res = await fetch(`${process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com"}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY! },
+          body,
+          signal: AbortSignal.timeout(45_000),
+        });
+      } catch (err) {
+        console.error(`[gemini] ${model} sin respuesta:`, (err as Error).message);
+        last = new AIError("Gemini tardó demasiado en responder. Intenta de nuevo.", 504);
+        break;
+      }
+      if (res.ok) {
+        geminiStart = GEMINI_MODELS.indexOf(model);
+        const data = (await res.json()) as {
+          candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[];
+          promptFeedback?: { blockReason?: string };
+        };
+        if (data.promptFeedback?.blockReason) throw new AIError("La IA no pudo analizar esa imagen. Prueba con otra.", 422);
+        const text = (data.candidates?.[0]?.content?.parts ?? [])
+          .filter((p) => !p.thought)
+          .map((p) => p.text ?? "")
+          .join("");
+        if (!text.trim()) {
+          last = new AIError("La IA no devolvió respuesta. Intenta de nuevo.", 502);
+          break;
+        }
+        return parseJSON<T>(text);
+      }
+      const errText = (await res.text().catch(() => "")).slice(0, 300);
+      console.error(`[gemini] ${model} HTTP ${res.status}: ${errText}`);
+      if (res.status === 400 && /API key not valid|API_KEY_INVALID/i.test(errText)) {
+        throw new AIError("La clave de Gemini no es válida. Revisa GEMINI_API_KEY en Render.", 401);
+      }
+      if (res.status === 403) throw new AIError("La clave de Gemini no tiene permiso. Revisa GEMINI_API_KEY en Render.", 403);
+      if (res.status >= 500) {
+        last = new AIError("Gemini está saturado en este momento. Intenta de nuevo en unos segundos.", 503);
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 1200));
+          continue;
+        }
+        break;
+      }
+      if (res.status === 429) {
+        last = new AIError("Se acabó la cuota gratuita de Gemini por ahora. Intenta en un rato o mañana.", 429);
+        break;
+      }
+      if (res.status === 404 || res.status === 400) {
+        last = new AIError("Modelo de Gemini no disponible.", 502);
+        break;
+      }
+      throw new AIError(`Error de Gemini (${res.status}). Intenta de nuevo.`, 502);
     }
-    const errText = await res.text().catch(() => "");
-    if (res.status === 400 && /API key not valid|API_KEY_INVALID/i.test(errText)) {
-      throw new AIError("La clave de Gemini no es válida. Revisa GEMINI_API_KEY.", 401);
-    }
-    if (res.status === 403) throw new AIError("La clave de Gemini no tiene permiso. Revisa GEMINI_API_KEY.", 403);
-    // Modelo inexistente (404) o cuota agotada (429): probar el siguiente modelo
-    if (res.status === 404 || res.status === 429 || (res.status === 400 && /model/i.test(errText))) {
-      last = new AIError(
-        res.status === 429
-          ? "Se acabó la cuota gratuita de Gemini por ahora. Intenta en un rato o mañana."
-          : "Modelo de Gemini no disponible.",
-        res.status,
-      );
-      continue;
-    }
-    throw new AIError(`Error de Gemini (${res.status}). Intenta de nuevo.`, 502);
   }
   throw last ?? new AIError("No hay modelo de Gemini disponible.", 502);
 }
